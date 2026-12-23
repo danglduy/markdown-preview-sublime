@@ -69,6 +69,8 @@ li + li { margin-top: .25em; }
 blockquote { padding: 0 1em; color: var(--muted); border-left: .25em solid var(--border); }
 hr { height: .25em; margin: 24px 0; padding: 0; border: 0; background: var(--border); }
 img { max-width: 100%; }
+/* Local SVG drawings are often dark ink on no background, unreadable on the dark page; give them paper to sit on. */
+@media screen and (prefers-color-scheme: dark) { img[src^="data:image/svg+xml"] { background: #fff; } }
 code, pre { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; font-size: 85%; }
 code { padding: .2em .4em; border-radius: 6px; background: var(--code-bg); }
 pre { padding: 16px; overflow: auto; line-height: 1.45; border-radius: 6px; background: var(--code-bg); }
@@ -94,5 +96,6 @@ pre.mermaid { font-size: 100%; text-align: center; background: transparent; }
 <noscript>This preview needs JavaScript: it cleans the document's HTML in the browser before showing it.</noscript>
 <script type="application/json" id="source">%(body)s</script>
 <script type="application/json" id="images">%(images)s</script>
+<script type="application/json" id="links">%(links)s</script>
 %(scripts)s</body>
 </html>

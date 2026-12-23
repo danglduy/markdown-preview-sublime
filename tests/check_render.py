@@ -7,6 +7,7 @@ is found.
 import base64
 import json
 import os
+import pathlib
 import re
 import shutil
 import subprocess
@@ -44,6 +45,10 @@ for path, data in [
     with open(path, "wb") as out:
         out.write(data)
 os.symlink(os.path.join(OUTSIDE, "secret.png"), os.path.join(DOCS, "escape.png"))
+FORM = os.path.join(DOCS, "1 Sample files (demo)", "Page 2 (draft) - EXAMPLE.viewer.html")
+os.makedirs(os.path.dirname(FORM))
+with open(FORM, "w", encoding="utf-8") as out:
+    out.write("<p>the linked form</p>")
 DOC = os.path.join(DOCS, "readme.md")
 
 SOURCE = """# Title
@@ -74,6 +79,18 @@ graph LR
 
 [^1]: The note.
 """
+
+# Links to local files: the first three open, the rest are refused.
+FORM_HREF = "1%20Sample%20files%20%28demo%29/Page%202%20%28draft%29%20-%20EXAMPLE.viewer.html"
+LOCAL_LINKS = """| form |
+|---|
+| [encoded](%s) |
+
+[angle](<1 Sample files (demo)/Page 2 (draft) - EXAMPLE.viewer.html#page=2>) [project](../assets/logo.svg)
+
+[outside](../../secret.png) [symlink](escape.png) [missing](missing.html) [absolute](/etc/passwd)
+[encoded absolute](%%2Fetc/passwd) [null](a%%00b) <a href="http://[bad">malformed</a> <a href="file:///etc/passwd">file</a>
+""" % FORM_HREF
 
 HOSTILE = """<script>alert(1)</script>
 
@@ -112,6 +129,11 @@ class FakeView:
         return types.SimpleNamespace(folders=lambda: self.folders)
 
 
+def json_block(page, name):
+    data = re.search(r'<script type="application/json" id="%s">(.*?)</script>' % name, page, re.S).group(1)
+    return json.loads(data)
+
+
 def render(source, folders=(PROJECT,)):
     """Return the preview's path, the page as written, and the rendered HTML and images held in its JSON blocks."""
     opened = []
@@ -121,12 +143,7 @@ def render(source, folders=(PROJECT,)):
     command.run(None)
     path = opened[0][len("file://"):]
     page = open(path, encoding="utf-8").read()
-
-    def block(name):
-        data = re.search(r'<script type="application/json" id="%s">(.*?)</script>' % name, page, re.S).group(1)
-        return json.loads(data)
-
-    return path, page, block("source"), block("images")
+    return path, page, json_block(page, "source"), json_block(page, "images")
 
 
 # Rendering.
@@ -140,7 +157,7 @@ assert '<pre class="mermaid">graph LR\n  A[Start] --&gt; B{Done?}\n</pre>' in bo
 if renderer.pygments:
     assert '<span class="nb">puts</span>' in body, "code should be coloured"
 
-# Nothing points back at the original file or the plugin's folder.
+# Without links to local files, nothing points back at the document's folder or the plugin's.
 for leak in [PROJECT, OUTSIDE, renderer.VENDOR, "<base", "file://"]:
     assert leak not in page, leak
 
@@ -150,6 +167,15 @@ assert images["../assets/logo.svg"].startswith("data:image/svg+xml;base64,"), "p
 for refused in ["../../secret.png", "notes.txt", "escape.png"]:
     assert refused not in images, refused
 assert "../assets/logo.svg" not in render(SOURCE, folders=())[3], "without a project, only the document's folder"
+
+# Links to local files open from inside the same folders only, spaces and brackets in their names included.
+links_path, links_page, _, _ = render(LOCAL_LINKS)
+links = json_block(links_page, "links")
+FORM_URI = pathlib.Path(os.path.realpath(FORM)).as_uri()
+LOGO_URI = pathlib.Path(os.path.realpath(os.path.join(PROJECT, "assets", "logo.svg"))).as_uri()
+assert sorted(links.values()) == sorted([FORM_URI, FORM_URI + "#page=2", LOGO_URI]), links
+assert links[FORM_HREF] == FORM_URI
+assert "../assets/logo.svg" not in json_block(render(LOCAL_LINKS, folders=())[1], "links"), "no project, no link"
 
 # Page structure: the document is only ever an inert string, and only our scripts carry the nonce.
 assert oct(os.stat(path).st_mode & 0o777) == "0o600"
@@ -227,6 +253,14 @@ if browser:
     assert 'type="checkbox"' in normal, "task-list checkboxes survive"
     assert 'src="data:image/png;base64,' in normal and 'src="data:image/svg+xml;base64,' in normal, "images embed"
     assert "<svg" in normal, "Mermaid draws after sanitizing"
+
+    local = shown(browser, links_path)
+    hrefs = {text: href for href, text in re.findall(r'<a href="([^"]*)"[^>]*>([^<]*)', local)}
+    assert hrefs["encoded"] == FORM_URI and hrefs["angle"] == FORM_URI + "#page=2" and hrefs["project"] == LOGO_URI
+    assert local.count('href="file:') == 3, "only the allowed local links open"
+    assert "<li>%s</li>" % FORM_HREF in local and "<li>file:" not in local, "print shows addresses as written"
+    assert "the linked form" in dump_dom(browser, hrefs["encoded"][len("file://"):]), "the browser opens the file"
+
     # Click a heading link inside the page and record what the browser does. The probe carries the page's nonce,
     # like our own scripts, so the CSP lets it run.
     page = open(path, encoding="utf-8").read()

@@ -6,8 +6,9 @@
 // Beyond DOMPurify's defaults, like GitHub: no style tags or attributes (no overlays or CSS beacons), no form
 // controls except task-list checkboxes, and every id/name gets a "user-content-" prefix so the document can't
 // replace page properties this script relies on (DOM clobbering). In-page links are pointed at the prefixed ids to
-// match. Local images are swapped for the data: URIs the plugin embedded, since the page has no base URL to find
-// them by.
+// match. The page has no base URL, so local images are swapped for the data: URIs the plugin embedded, and links to
+// local files for the full addresses it allowed. That happens after cleaning, which drops any file address the
+// document wrote itself.
 (() => {
   // GitHub's "arrow-up-right" octicon, marking links that open in a new tab. Screen readers skip it.
   const external = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -23,6 +24,7 @@
   const content = document.getElementById("content");
   const source = JSON.parse(document.getElementById("source").textContent);
   const images = new Map(Object.entries(JSON.parse(document.getElementById("images").textContent)));
+  const localLinks = new Map(Object.entries(JSON.parse(document.getElementById("links").textContent)));
   const clean = DOMPurify.sanitize(source, {
     RETURN_DOM_FRAGMENT: true,
     SANITIZE_NAMED_PROPS: true,
@@ -40,6 +42,8 @@
       const target = href.slice(1);
       if (target && !target.startsWith("user-content-")) link.setAttribute("href", "#user-content-" + target);
     } else {
+      // Printed notes below keep the address as written, so paper doesn't show the full local path.
+      if (localLinks.has(href)) link.setAttribute("href", localLinks.get(href));
       // Leaving the preview opens a new tab, which gets no handle on this page and no referrer.
       link.setAttribute("target", "_blank");
       link.setAttribute("rel", "noopener noreferrer");
